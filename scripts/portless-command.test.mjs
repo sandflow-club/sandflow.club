@@ -32,16 +32,16 @@ for (const program of ['npm', 'npx']) test(`${program} preserves arguments witho
     const r = f.run(); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), args);
   } finally { f.close(); }
 });
-test('missing Portless is bootstrapped through the npm JavaScript entrypoint', { skip: process.platform !== 'win32' }, () => {
+test('a missing gportless executable fails without installing npm packages', () => {
   const f = fixture(['unused']);
   try {
-    delete f.env.PORTLESS; delete f.env.PORTLESS_BIN;
-    const cli = join(f.root, 'npm-cli.js'); f.env.npm_execpath = cli;
-    writeFileSync(cli, `const fs=require('node:fs'),p=require('node:path');const dir=p.join(process.argv[process.argv.indexOf('--prefix')+1],'node_modules/portless/dist');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(p.join(dir,'cli.js'),"console.log('FAKE_PROXY_TRUST');");`);
-    const r = f.run('trust'); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /FAKE_PROXY_TRUST/);
-    assert.ok(existsSync(join(f.root, 'scripts/portless/node_modules/portless/dist/cli.js')));
+    f.env.GPORTLESS_BIN = join(f.root, 'missing-binary');
+    const r = f.run('trust');
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /ENOENT/);
   } finally { f.close(); }
 });
+
 test('Windows stop removes this launcher child and its descendant', { skip: process.platform !== 'win32' }, () => {
   const f = fixture([process.execPath, 'child.cjs']);
   try {

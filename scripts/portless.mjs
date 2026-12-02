@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Repository-local Portless launcher. Keep the proxy shared; stop only this app.
+// Repository-local gportless launcher. Keep the proxy shared; stop only this app.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, delimiter } from 'node:path';
@@ -111,6 +111,7 @@ function openWhenReady() {
 if (!trustOnly && env.PORTLESS === '0') {
   run(command[0], command.slice(1), { detached: process.platform !== 'win32' });
 } else if (!trustOnly && (childMode || env.PORTLESS_ACTIVE === '1')) {
+  if (env.GPORTLESS_URL) env.PORTLESS_URL = env.GPORTLESS_URL;
   const nested = env.PORTLESS_ACTIVE === '1';
   env.PORTLESS_ACTIVE = '1';
   if (childMode && env.PORTLESS_STARTED_FILE) writeFileSync(env.PORTLESS_STARTED_FILE, 'started');
@@ -119,33 +120,26 @@ if (!trustOnly && env.PORTLESS === '0') {
   run(command[0], command.slice(1), { forwardSignals: false });
   if (!nested) openWhenReady();
 } else {
-  if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('Portless needs Node.js 24+. Use PORTLESS=0 for the original development command.');
-  const tools = resolve(root, 'scripts/portless');
-  const bin = env.PORTLESS_BIN ?? resolve(tools, 'node_modules/portless/dist/cli.js');
-  if (!existsSync(bin)) sync('npm', ['ci', '--prefix', tools, '--no-audit', '--no-fund']);
-  env.PORTLESS_LAN = '0';
-  env.PORTLESS_TLD = 'localhost';
-  env.PORTLESS_HTTPS ??= '1';
-  env.PORTLESS_PORT ??= env.PORTLESS_HTTPS === '0' ? '80' : '443';
-  // Do certificate/privileged-port setup with stdin attached, before app launchers.
-  if (trustOnly) sync(process.execPath, [bin, 'trust']);
-  else sync(process.execPath, [bin, 'proxy', 'start', '--port', env.PORTLESS_PORT]);
-  if (process.platform === 'linux' && env.PORTLESS_HTTPS !== '0') {
-    sync('bash', [resolve(root, 'scripts/portless-trust.sh')]);
+  const bin = env.GPORTLESS_BIN || 'gportless';
+  if (!env.GPORTLESS_STATE_DIR && env.PORTLESS_STATE_DIR) env.GPORTLESS_STATE_DIR = env.PORTLESS_STATE_DIR;
+  if (trustOnly) {
+    sync(bin, ['trust']);
+    process.exit(0);
   }
-  if (trustOnly) process.exit(0);
-  const url = sync(process.execPath, [bin, 'get', profile.name], true);
+  const httpMode = env.PORTLESS_HTTPS === '0';
+  sync(bin, ['proxy', 'start', httpMode ? '--http-port' : '--https-port', env.PORTLESS_PORT || (httpMode ? '80' : '443')]);
+  const hostname = profile.name.endsWith('.localhost') ? profile.name : profile.name + '.localhost';
+  const url = sync(bin, ['url', hostname], true);
   for (const key of profile.urlEnv ?? []) env[key] ??= url;
   const appPort = profile.appPortEnv ? env[profile.appPortEnv] : undefined;
   const cleanupDir = profile.cleanup ? mkdtempSync(resolve(tmpdir(), 'portless-cleanup-')) : null;
   if (cleanupDir) env.PORTLESS_STARTED_FILE = resolve(cleanupDir, 'started');
-  run(process.execPath, [bin, '--name', profile.name, ...(appPort ? ['--app-port', appPort] : []), process.execPath, self, Object.keys(profiles).find(key => profiles[key] === profile), '--child', ...args], {
-    // Only this wrapper receives terminal signals; Portless manages its app tree.
+  run(bin, ['run', hostname, ...(appPort ? ['--app-port', appPort] : []),
+    '--', process.execPath, self, requested, '--child', ...args], {
     detached: process.platform !== 'win32',
     onExit() {
       if (!cleanupDir) return;
       try {
-        // Compose may need longer than Portless's ten-second shutdown window.
         // A rejected name/startup must never stop another already-running stack.
         if (existsSync(env.PORTLESS_STARTED_FILE)) {
           const [cleanupCommand, cleanupArgs] = nativeCommand(profile.cleanup[0], profile.cleanup.slice(1));

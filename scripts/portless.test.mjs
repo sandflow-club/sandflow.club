@@ -10,7 +10,7 @@ import http from 'node:http';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'portless-launcher-'));
-const bin = join(here, 'portless/node_modules/portless/dist/cli.js');
+const bin = process.env.GPORTLESS_BIN || 'gportless';
 const name = `launcher-${process.pid}`;
 let env, proxyPort;
 const children = new Set();
@@ -39,18 +39,17 @@ async function stop(proc) {
   proc.kill('SIGTERM');
   const result = await Promise.race([proc.done, new Promise((_, reject) => setTimeout(() => reject(new Error('Shutdown timed out')), 10000).unref())]);
   assert.equal(result.code, 143, result.output);
-  const routes = JSON.parse(readFileSync(join(dir, 'state/routes.json')));
+  const routes = JSON.parse(spawnSync(bin, ['routes', '--json'], {env, encoding:'utf8'}).stdout);
   assert.ok(!routes.some(r => r.hostname === `${name}.localhost`));
 }
 function record(file) { return JSON.parse(readFileSync(join(dir, file), 'utf8')); }
 before(async () => {
-  assert.ok(existsSync(bin), 'Run npm ci --prefix scripts/portless first');
+  assert.equal(spawnSync(bin, ['version']).status, 0, 'Install gportless first');
   proxyPort = await freePort();
-  env = { ...process.env, PORTLESS_BIN: bin, PORTLESS_STATE_DIR: join(dir, 'state'), PORTLESS_HTTPS: '0', PORTLESS_PORT: String(proxyPort), PORTLESS_LAN: '0', PORTLESS_TLD: 'localhost', BROWSER: join(dir, 'browser'), OPEN: '1' };
+  env = { ...process.env, GPORTLESS_BIN: bin, GPORTLESS_STATE_DIR: join(dir, 'state'), PORTLESS_HTTPS: '0', PORTLESS_PORT: String(proxyPort), PORTLESS_LAN: '0', PORTLESS_TLD: 'localhost', BROWSER: join(dir, 'browser'), OPEN: '1' };
   delete env.PORTLESS; delete env.PORTLESS_ACTIVE; delete env.PORTLESS_URL; delete env.PORT;
   mkdirSync(join(dir, 'scripts'));
   copyFileSync(join(here, 'portless.mjs'), join(dir, 'scripts/portless.mjs'));
-  copyFileSync(join(here, 'portless-trust.sh'), join(dir, 'scripts/portless-trust.sh'));
   writeFileSync(join(dir, 'scripts/portless.json'), JSON.stringify({web: {name,command:[process.execPath,'app.mjs'],portEnv:['HTTP_PORT'],urlEnv:['APP_URL']},fail:{name,command:[process.execPath,'-e','process.exit(7)']},cleanup:{name,command:['bash','cleanup.sh'],cleanup:[process.execPath,'-e',"require('node:fs').writeFileSync('post-cleaned','done')"]}}));
   writeFileSync(join(dir, 'app.mjs'), `import http from 'node:http'; import fs from 'node:fs';
 const server=http.createServer((req,res)=>res.end('ready')).listen(Number(process.env.PORT), '127.0.0.1',()=>fs.writeFileSync(process.env.RECORD,JSON.stringify({pid:process.pid,port:server.address().port,url:process.env.APP_URL,httpPort:process.env.HTTP_PORT,args:process.argv.slice(2)})));
@@ -58,12 +57,12 @@ process.on('SIGTERM',()=>server.close(()=>process.exit(143)));
 `);
   writeFileSync(join(dir, 'cleanup.sh'), `#!/usr/bin/env bash\ntrap 'trap - TERM INT; sleep 0.3; touch cleaned; exit 143' TERM INT\ntouch cleanup-ready\nwhile true; do sleep 1; done\n`);
   writeFileSync(join(dir, 'browser'), `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(join(dir, 'opened'))}, process.argv[2]+'\\n');\n`, {mode:0o755});
-  const result=spawnSync(process.execPath,[bin,'proxy','start','--port',String(proxyPort),'--no-tls'],{env,encoding:'utf8'});
+  const result=spawnSync(bin,['proxy','start','--http-port',String(proxyPort)],{env,encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 });
 after(async () => {
   for (const proc of children) { proc.kill('SIGTERM'); await proc.done; }
-  spawnSync(process.execPath,[bin,'proxy','stop'],{env,stdio:'ignore'});
+  spawnSync(bin,['proxy','stop'],{env,stdio:'ignore'});
   rmSync(dir,{recursive:true,force:true});
 });
 test('default opens the named URL once, forwards arguments, and maps the real port', async () => {
@@ -97,7 +96,7 @@ test('PORTLESS=0 preserves the raw command and skips proxy environment injection
 test('startup failure returns its original exit code and removes its route', async () => {
   const result=await launch('fail').done;
   assert.equal(result.code,7,result.output);
-  assert.ok(!JSON.parse(readFileSync(join(dir,'state/routes.json'))).some(r=>r.hostname===`${name}.localhost`));
+  assert.ok(!JSON.parse(spawnSync(bin, ['routes', '--json'], {env, encoding:'utf8'}).stdout).some(r=>r.hostname===`${name}.localhost`));
 });
 
 test('a rejected duplicate name cannot clean up the running application', async () => {

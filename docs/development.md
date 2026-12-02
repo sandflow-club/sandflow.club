@@ -7,7 +7,7 @@ make dev
 ```
 
 Once the server is ready, the browser opens **https://sandflow.localhost**.
-The first run installs the pinned Portless 0.15.6 tool in `scripts/portless/`.
+Install gportless with `go install github.com/GZJ/gportless/cmd/gportless@latest` and make it available on your PATH.
 It shares the local proxy and certificate trust with the other Sandflow projects.
 On a new machine, trusting the CA and binding port 443 may require sudo.
 Linux Chrome/Chromium also needs `certutil` (`libnss3-tools` on Debian/Ubuntu).
@@ -43,13 +43,13 @@ OPEN=0 make dev                  # Skip opening the browser
 PORTLESS=0 make dev              # Serve directly at http://127.0.0.1:5173
 PORT=5180 make dev-raw           # Choose a direct HTTP port
 PORTLESS_PORT=14443 make dev     # Choose an HTTPS proxy port
-make dev-trust                  # Repair local Portless certificate trust
+make dev-trust                  # Repair local gportless certificate trust
 make test-dev                   # Test routes, file boundaries and live reload
 ```
 
-Projects sharing a Portless proxy should use the same proxy port. Press `Ctrl+C`
+Projects sharing a gportless proxy should use the same proxy port. Press `Ctrl+C`
 to stop this server and release its route; the proxy remains available to other
-projects. `PORTLESS_BIN` can point to an existing Portless CLI file.
+projects. `GPORTLESS_BIN` can point to an existing gportless CLI file.
 
 Launcher regression tests, after the local tool has been installed:
 
